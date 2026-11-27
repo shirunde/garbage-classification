@@ -15,16 +15,21 @@ from control.kinematics import RosKinematicsClient
 from control.position_sort import check_calibration, execute_position, plan_position
 
 
-def read_target(camera_index, model, calibration):
+def read_target(camera_index, model, location_check, transform=None, image=None):
     import cv2
     from vision.detector import AscendDetector
     from vision.live_camera import camera_source_if_running
 
-    read_frame = camera_source_if_running(cv2, camera_index)
+    read_frame = None if image else camera_source_if_running(cv2, camera_index)
     camera = None
     detector = None
     try:
-        if read_frame is None:
+        if image:
+            frame = cv2.imread(str(image))
+            if frame is None or frame.shape[:2] != (480, 640):
+                raise ValueError("预检照片必须是 640×480")
+            read_frame = lambda: frame.copy()
+        elif read_frame is None:
             camera = cv2.VideoCapture(camera_index, cv2.CAP_V4L2)
             if not camera.isOpened():
                 raise RuntimeError("无法打开相机")
@@ -37,11 +42,18 @@ def read_target(camera_index, model, calibration):
                     raise RuntimeError("相机未返回标定使用的 640×480 画面")
                 return frame
 
-        for _ in range(5):
-            read_frame()
-        detector = AscendDetector(model_path=model, frame_source=read_frame)
-        # The fixed-point camera ROI is unrelated to the measured planar workspace.
-        return select_target(detector, location_check=lambda item: calibration.pixel_to_plane(item.u, item.v))[0]
+        if not image:
+            for _ in range(5):
+                read_frame()
+        frame_source = (lambda: transform(read_frame())) if transform else read_frame
+        detector = AscendDetector(model_path=model, frame_source=frame_source)
+        if image:
+            target = detector.detect()
+            if target is None or target.conf < .7:
+                raise ValueError("预检照片没有达到识别置信度的目标")
+            location_check(target)
+            return target
+        return select_target(detector, location_check=location_check)[0]
     finally:
         try:
             if detector is not None:
@@ -51,9 +63,40 @@ def read_target(camera_index, model, calibration):
                 camera.release()
 
 
+def preview_course_map(corners, camera_index, model, image):
+    import cv2
+    import numpy as np
+
+    from control.fixed_sort import TargetRejected
+
+    source = np.asarray(corners, dtype=np.float32).reshape(4, 2)
+    if not np.isfinite(source).all() or not cv2.isContourConvex(source) or abs(cv2.contourArea(source)) < 10000:
+        raise ValueError("请按左上、右上、右下、左下填写有效的黑框四角")
+    dest = np.float32([(0, 0), (640, 0), (640, 480), (0, 480)])
+    matrix = cv2.getPerspectiveTransform(source, dest)
+
+    def transform(frame):
+        return cv2.warpPerspective(frame, matrix, (640, 480))
+
+    def check_location(target):
+        if not (24 <= target.u <= 616 and 24 <= target.v <= 456):
+            raise TargetRejected("目标靠近课例估算的工作区边界")
+
+    target = read_target(camera_index, model, check_location, transform, image)
+    x = (target.u - 320) / 4000
+    y = 0.19 + (480 - target.v) / 3750
+    joints = RosKinematicsClient().solve_tabletop(x, y)
+    print(json.dumps({"mode": "course_tabletop_preview", "category": target.cls,
+                      "corrected_pixel": [target.u, target.v], "course_xy_m": [x, y],
+                      "ik_joints_deg": joints}, ensure_ascii=False, indent=2))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--calibration", type=Path, required=True)
+    mapping = parser.add_mutually_exclusive_group(required=True)
+    mapping.add_argument("--calibration", type=Path)
+    mapping.add_argument("--course-corners", type=float, nargs=8, metavar="PX",
+                         help="课例桌面逆解预检，填左上、右上、右下、左下四对像素")
     parser.add_argument("--clearance-m", type=float)
     parser.add_argument("--pixel", type=float, nargs=2, metavar=("U", "V"),
                         help="手动输入原图像素，仅计算，不下发动作")
@@ -61,10 +104,22 @@ def main(argv=None):
                         help="配合 --pixel 在本机换算基座坐标，无需主板或 ROS")
     parser.add_argument("--camera", type=int, default=0)
     parser.add_argument("--model")
+    parser.add_argument("--image", type=Path, help="课例桌面预检使用的已拍照片")
     motion = parser.add_mutually_exclusive_group()
     motion.add_argument("--approach-only", action="store_true", help="空夹爪移到目标上方再返回")
     motion.add_argument("--execute", action="store_true", help="执行一次抓取和投放")
     args = parser.parse_args(argv)
+    if args.course_corners:
+        if args.execute or args.approach_only or args.map_only or args.pixel or args.clearance_m is not None:
+            parser.error("--course-corners 仅用于课例坐标与桌面逆解预检")
+        try:
+            preview_course_map(args.course_corners, args.camera, args.model, args.image)
+        except Exception as exc:
+            print(f"桌面逆解预检已停止：{exc}", file=sys.stderr)
+            return 2
+        return 0
+    if args.image:
+        parser.error("--image 需要配合 --course-corners")
     if args.pixel and (args.approach_only or args.execute):
         parser.error("--pixel 仅用于坐标核对")
     if args.map_only and not args.pixel:
@@ -85,7 +140,8 @@ def main(argv=None):
             category = None
         else:
             print("请从标定时的观察姿态采集画面。", flush=True)
-            target = read_target(args.camera, args.model, calibration)
+            target = read_target(args.camera, args.model,
+                                 lambda item: calibration.pixel_to_plane(item.u, item.v))
             u, v, category = target.u, target.v, target.cls
         plan = plan_position(calibration, solver, u, v, args.clearance_m, category)
         print(json.dumps(asdict(plan), ensure_ascii=False, indent=2), flush=True)
