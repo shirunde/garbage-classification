@@ -1,6 +1,7 @@
 """Plan one fixed-height pick in the measured camera workspace."""
 
 from dataclasses import dataclass
+import json
 from math import isfinite
 
 from control import poses
@@ -53,8 +54,25 @@ def plan_position(calibration, solver, u, v, clearance_m, category=None):
                         _joint_pose(solver, pickup), _joint_pose(solver, approach))
 
 
-def execute_position(arm, plan, inspect_approach=None):
-    bin_pose = None if inspect_approach else poses.BIN_POSES[plan.category]
+def load_drop_poses(path):
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict) or not data:
+        raise ValueError("投放配置须包含至少一个现场示教的类别")
+    limits = (180, 180, 180, 180, 270)
+    for category, joints in data.items():
+        if category not in poses.BIN_POSES:
+            raise ValueError(f"未知投放类别：{category}")
+        if not isinstance(joints, list) or len(joints) != len(limits) or not all(
+            type(angle) in (int, float) and 0 <= angle <= limit
+            for angle, limit in zip(joints, limits)
+        ):
+            raise ValueError(f"投放位 {category} 需要五个有效关节角")
+    return data
+
+
+def execute_position(arm, plan, inspect_approach=None, *, drop_pose=None):
+    if inspect_approach is None and drop_pose is None:
+        raise ValueError("执行分拣需要当前图纸的投放位")
     arm._move(poses.TOP, 1800)
     arm._move(plan.approach_joints_deg, 1800)
     if inspect_approach:
@@ -65,7 +83,7 @@ def execute_position(arm, plan, inspect_approach=None):
         arm._clamp(True)
         arm._move(plan.approach_joints_deg, 1800)
         arm._move(poses.TOP, 1800)
-        arm._move(bin_pose, 1800)
+        arm._move(drop_pose, 1800)
         arm._clamp(False)
         arm._move_up()
     arm._move(poses.TOP, 1800)

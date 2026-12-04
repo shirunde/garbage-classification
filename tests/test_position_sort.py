@@ -1,5 +1,6 @@
 import json
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from control import poses
@@ -78,11 +79,12 @@ class PositionSortTests(unittest.TestCase):
         self.solver.solve.side_effect = [[90, 70, 40, 35, 250], [90, 80, 40, 35, 250]]
         plan = plan_position(self.calibration, self.solver, 400, 250, .04, "other")
         arm = Mock()
-        execute_position(arm, plan)
+        gray_drop_pose = [120, 55, 48, 35, 270]
+        execute_position(arm, plan, drop_pose=gray_drop_pose)
         moved = [call.args[0] for call in arm._move.call_args_list]
         self.assertEqual(moved, [
             poses.TOP, plan.approach_joints_deg, plan.pickup_joints_deg,
-            plan.approach_joints_deg, poses.TOP, poses.BIN_POSES["other"],
+            plan.approach_joints_deg, poses.TOP, gray_drop_pose,
             poses.TOP, poses.MOULD,
         ])
 
@@ -91,6 +93,37 @@ class PositionSortTests(unittest.TestCase):
         arm = Mock()
         arm._move.side_effect = [None, CommError("I2C failed")]
         with self.assertRaises(CommError):
-            execute_position(arm, plan)
+            execute_position(arm, plan, drop_pose=poses.BIN_POSES["other"])
         self.assertEqual(arm._move.call_count, 2)
         arm._clamp.assert_not_called()
+
+    def test_execute_without_current_map_drop_pose_refuses_all_motion(self):
+        plan = plan_position(self.calibration, self.solver, 400, 250, .04, "other")
+        arm = Mock()
+        with self.assertRaisesRegex(ValueError, "当前图纸"):
+            execute_position(arm, plan)
+        self.assertEqual(arm.mock_calls, [])
+
+    def test_selected_category_can_follow_a_higher_confidence_false_positive(self):
+        false_positive = SimpleNamespace(cls="recyclable", conf=.93)
+        expected = SimpleNamespace(cls="hazardous", conf=.91)
+        detector = Mock()
+        detector.detect_all.return_value = [false_positive, expected]
+        frame = object()
+        self.assertIs(run_position_sort.detect_category(detector, frame, "hazardous"), expected)
+        self.assertIsNone(run_position_sort.detect_category(detector, frame, "kitchen"))
+        detector.detect.assert_not_called()
+
+    def test_missing_category_never_initializes_arm_or_falls_back_to_old_map(self):
+        with patch.object(run_position_sort, "load_drop_poses", return_value={"hazardous": [90] * 5}), \
+             patch.object(run_position_sort.CalibrationRecord, "load", return_value=self.calibration), \
+             patch.object(run_position_sort, "RosKinematicsClient", return_value=self.solver), \
+             patch.object(run_position_sort, "read_target", return_value=SimpleNamespace(u=400, v=250, cls="other")), \
+             patch("control.arm.BoardArm") as arm, patch("builtins.print") as output:
+            self.assertEqual(run_position_sort.main([
+                "--calibration", "measured.json", "--clearance-m", ".04",
+                "--execute", "--drop-poses", "new-map.json",
+            ]), 2)
+            self.assertIn("当前图纸尚无 other", output.call_args.args[0])
+            self.solver.solve.assert_not_called()
+            arm.assert_not_called()

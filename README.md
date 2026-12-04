@@ -112,6 +112,7 @@ tests/           不依赖硬件的测试
 - `vision/AscendDetector` 已接入 Ascend OM 推理，输出四类目标的类别、置信度和像素中心；模型二进制不入 Git，来源与部署方式见 `vision/MODEL_SOURCE.md`
 - `control/calibration.py` 已实现四点单应性映射和标定区域边界检查；需在现场填入实测像素点、机械臂基坐标和固定抓取高度
 - `control/kinematics.py` 调用课程 ROS 2 的 `/trial_service`；需先启动课程工作区中的 IK 服务
-- `control/arm.py` 按类别使用投放姿态；当前仍是课程示教值，需现场标定四个实际投放位
+- 任意位置分拣执行需通过 `--drop-poses` 指定当前图纸的投放配置。JSON 以类别为键，值为现场确认的 1 至 5 号关节角数组。可逐个添加投放位，检测到还没示教的类别时会在起臂前停止。
+- 新图纸的红、蓝、绿、灰格分别对应 `hazardous`、`recyclable`、`kitchen`、`other`。黄方块识别为 `other` 时投到灰格。
 - 板端启动方式、外部依赖和静态图片识别命令见 `VISION_SORTING.md`
 - 接上硬件后再验证相机、标定、抓取和性能指标；代码接通不等于真机验收通过
