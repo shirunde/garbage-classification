@@ -26,3 +26,8 @@
   height: 100%;
   object-fit: contain;
 }
+.sort-actions{display:flex;flex-wrap:wrap;gap:10px}
+#qst-sort-start{background:#116653;color:white;border-color:#116653;font-weight:600}
+#qst-sort-start:hover:not(:disabled){background:#084d3f}
+#fixed-sort-status{margin:0;color:#405d58;font-size:14px;overflow-wrap:anywhere}
+@media(max-width:760px){.sort-actions{width:100%}.sort-actions .button{flex:1 1 auto}}

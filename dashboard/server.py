@@ -58,7 +58,7 @@ def make_handler(store, data_source=None, camera_url=None, placement_verifier=No
             path = urlparse(self.path).path
             if path == "/api/events":
                 self._send_json(store.snapshot())
-            elif path == "/api/fixed-sort" and sort_job is not None:
+            elif path in ("/api/fixed-sort", "/api/qst-sort") and sort_job is not None:
                 self._send_json(sort_job.snapshot())
             elif path == "/api/camera/frame.jpg" and camera_url:
                 try:
@@ -81,8 +81,8 @@ def make_handler(store, data_source=None, camera_url=None, placement_verifier=No
 
         def do_POST(self):
             path = urlparse(self.path).path
-            if path == "/api/fixed-sort" and sort_job is not None:
-                self._start_fixed_sort()
+            if path in ("/api/fixed-sort", "/api/qst-sort") and sort_job is not None:
+                self._start_sort(qst=path == "/api/qst-sort")
                 return
             if path == "/api/placement/verify":
                 self._verify_placement()
@@ -101,7 +101,7 @@ def make_handler(store, data_source=None, camera_url=None, placement_verifier=No
                 return
             self._send_json(saved, 201)
 
-        def _start_fixed_sort(self):
+        def _start_sort(self, *, qst):
             host = self.headers.get("Host")
             if (host not in (f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}")
                     or self.headers.get("Origin") != f"http://{host}"):
@@ -120,7 +120,7 @@ def make_handler(store, data_source=None, camera_url=None, placement_verifier=No
             if not valid:
                 self._send_json({"error": "无效的分拣请求"}, 400)
                 return
-            started = sort_job.start()
+            started = sort_job.start(qst=qst)
             self._send_json(sort_job.snapshot(), 202 if started else 409)
 
         def _verify_placement(self):
@@ -311,10 +311,12 @@ def render_page(path, store, data_source=None, camera_enabled=False, sort_enable
     live_panel = ""
     sort_panel = ""
     if path == "/" and sort_enabled:
-        sort_panel = panel("固定点分拣",
+        sort_panel = panel("机械臂分拣",
                            '<p id="fixed-sort-status" role="status">正在读取分拣状态</p>',
-                           subtitle="将方块放在中央抓取点，手移开后再启动。",
-                           action='<button id="fixed-sort-start" class="button" type="button" disabled>开始固定点分拣</button>')
+                           subtitle="任意位置请在黑框内放一个方块，纯色面朝上。固定点请放在中央。清空目标格和活动范围后再启动。",
+                           action='<div class="sort-actions">'
+                                  '<button id="qst-sort-start" class="button" type="button" disabled>一键任意位置分拣</button>'
+                                  '<button id="fixed-sort-start" class="button" type="button" disabled>开始固定点分拣</button></div>')
     if path == "/" and camera_enabled:
         live_panel = panel("相机实时画面",
                            '<div class="camera-view"><img id="camera-frame" alt="机械臂相机画面" hidden></div>',

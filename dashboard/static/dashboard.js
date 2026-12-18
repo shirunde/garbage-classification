@@ -303,15 +303,16 @@
     if (stopped) { stopped = false; refresh(); }
   });
   render(data);
-  const sortButton = $('fixed-sort-start');
-  if (sortButton) {
+  const sortButtons = [$('qst-sort-start'), $('fixed-sort-start')];
+  if (sortButtons.every(Boolean)) {
+    const disableSort = disabled => sortButtons.forEach(button => { button.disabled = disabled; });
     const sortStatus = $('fixed-sort-status');
     let sendingSort = false;
     let sortTimer;
 
     function showSort(state) {
-      sortButton.disabled = sendingSort || state.status === "running";
-      sortStatus.textContent = state.message;
+      disableSort(sendingSort || state.status === "running");
+      sortStatus.textContent = state.mode && state.status !== "running" ? state.mode + " · " + state.message : state.message;
     }
 
     async function refreshSort() {
@@ -322,21 +323,21 @@
         if (!response.ok) throw new Error("Sort status unavailable");
         showSort(await response.json());
       } catch (_) {
-        sortButton.disabled = true;
+        disableSort(true);
         sortStatus.textContent = "分拣状态暂不可用";
       } finally {
         if (!stopped && !sendingSort) sortTimer = setTimeout(refreshSort, 800);
       }
     }
 
-    sortButton.addEventListener("click", async () => {
+    sortButtons.forEach(button => button.addEventListener("click", async () => {
       if (sendingSort) return;
       clearTimeout(sortTimer);
       sendingSort = true;
-      sortButton.disabled = true;
+      disableSort(true);
       sortStatus.textContent = "正在提交分拣";
       try {
-        const response = await fetch("/api/fixed-sort", {
+        const response = await fetch(button.id === "qst-sort-start" ? "/api/qst-sort" : "/api/fixed-sort", {
           method: "POST", headers: {"Content-Type": "application/json"}, body: "{}",
           signal: AbortSignal.timeout(3000),
         });
@@ -347,7 +348,7 @@
         sendingSort = false;
         refreshSort();
       }
-    });
+    }));
     window.addEventListener("pagehide", () => clearTimeout(sortTimer));
     window.addEventListener("pageshow", refreshSort);
     refreshSort();

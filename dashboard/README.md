@@ -51,12 +51,16 @@ ssh -T -o ExitOnForwardFailure=yes -L 127.0.0.1:18767:127.0.0.1:8767 root@192.16
 在本机项目根目录启动看板后，首页会显示相机画面。
 
 ```powershell
-python scripts/run_dashboard.py --host 127.0.0.1 --port 8765 --event-log records/board-live.jsonl --camera-url http://127.0.0.1:18767/frame.jpg
+python scripts/run_dashboard.py --host 127.0.0.1 --port 8765 --event-log records/board-live.jsonl --camera-url http://127.0.0.1:18767/frame.jpg --enable-sort
 ```
 
 板端试验目录的固定点和任意位置脚本运行时会优先从直播服务读取相机 0 的新帧。使用其他相机编号时直接打开对应设备。相机采集和转发监听在回环地址。直播断开时页面保留最后一帧并标记画面中断。
 
-使用 `--host 127.0.0.1 --enable-fixed-sort` 启动看板时，首页提供「开始固定点分拣」。按钮通过 SSH 执行一次板端试验目录的固定点流程，启用千问时同时核验落点。只有本机页面能启动，执行中再次点击不会排队。板端试验目录的两个分拣脚本共用同一把动作锁。
+使用 `--host 127.0.0.1 --enable-sort` 启用两种真机分拣，原参数 `--enable-fixed-sort` 也可用。只有本机页面能启动，两个按钮共用任务锁，运行时无法排队。启动前确认空爪、目标格已空、活动范围已清空。
+
+「一键任意位置分拣」通过 SSH 执行主板已部署的 `/root/qst sort` 一次。在黑框内放一个纯色面朝上的方块。页面显示命令执行结果，落点需现场核验。该命令不写入固定点分拣的事件统计。
+
+「开始固定点分拣」执行板端试验目录的固定点流程，启用千问时同时核验落点。
 
 ## 实际入口事件与离线兜底联调
 

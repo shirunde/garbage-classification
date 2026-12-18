@@ -43,7 +43,8 @@ def main() -> None:
     parser.add_argument("--camera-url", help="板端相机 JPEG 地址，可通过 SSH 转发到本机")
     parser.add_argument("--qwen-base-url", default=os.environ.get("QWEN_BASE_URL"))
     parser.add_argument("--qwen-model", default="qwen3.8-max")
-    parser.add_argument("--enable-fixed-sort", action="store_true", help="在本机看板启用主板固定点分拣按钮")
+    parser.add_argument("--enable-sort", "--enable-fixed-sort", dest="enable_fixed_sort",
+                        action="store_true", help="在本机看板启用任意位置和固定点分拣")
     args = parser.parse_args()
 
     verifier = None

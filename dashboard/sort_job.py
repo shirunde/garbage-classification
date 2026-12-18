@@ -1,4 +1,4 @@
-"""Run the dashboard's fixed, single-cycle board command."""
+"""Serialize fixed and arbitrary-position board commands."""
 
 import subprocess
 import threading
@@ -20,27 +20,31 @@ class FixedSortJob:
             "-o", "ServerAliveCountMax=3", ssh_host, board_command,
         ]
         self.lock = threading.Lock()
+        self.qst_command = [*self.command[:-1], "exec /root/qst sort"]
         self.state = {"status": "idle", "message": "就绪"}
 
     def snapshot(self):
         with self.lock:
             return dict(self.state)
 
-    def start(self):
+    def start(self, *, qst=False):
         with self.lock:
             if self.state["status"] == "running":
                 return False
-            self.state = {"status": "running", "message": "正在执行固定点分拣"}
-            threading.Thread(target=self._run, daemon=True).start()
+            mode = "任意位置分拣" if qst else "固定点分拣"
+            self.state = {"status": "running", "message": f"正在执行{mode}", "mode": mode}
+            threading.Thread(target=self._run, args=(qst,), daemon=True).start()
             return True
 
-    def _run(self):
+    def _run(self, qst):
         try:
-            result = subprocess.run(self.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            result = subprocess.run(self.qst_command if qst else self.command,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     encoding="utf-8", errors="replace", check=False)
             status = "completed" if result.returncode == 0 else "stopped"
             message = next((line for line in reversed(result.stdout.splitlines()) if line.startswith((
                 "落点核验通过", "千问未在目标格", "动作完成", "本次未完成分拣", "已停止",
+                "本轮停止", "已松爪并回观察位",
             ))), "分拣命令已结束")
             if message.startswith("千问未在目标格"):
                 status = "stopped"
@@ -53,4 +57,4 @@ class FixedSortJob:
         except OSError:
             status, message = "stopped", "无法调用本机 SSH"
         with self.lock:
-            self.state = {"status": status, "message": message}
+            self.state.update(status=status, message=message)
