@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -eu
+cd /root/garbage-classification/qst_sort
+if [[ $# == 1 ]]; then
+  case "$1" in
+    home) exec bash scripts/run_qst_sort.sh --home ;;
+    empty) exec bash scripts/run_qst_sort.sh --empty ;;
+    sort) exec bash scripts/run_qst_sort.sh --execute ;;
+    resume) exec bash scripts/run_qst_sort.sh --resume ;;
+    status) exec bash scripts/run_qst_sort.sh --status ;;
+  esac
+fi
+echo 'Usage: ~/qst status | home | empty | sort | resume' >&2
+exit 2

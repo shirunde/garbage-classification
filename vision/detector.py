@@ -64,7 +64,7 @@ def _letterbox(image, cv2):
     return padded, ratio, (left, top)
 
 
-def _decode(output, ratio, pad, image_shape, cv2, confidence_threshold, iou_threshold):
+def _decode(output, ratio, pad, image_shape, cv2, confidence_threshold, iou_threshold, *, class_agnostic=False):
     import numpy as np
 
     prediction = np.asarray(output, dtype=np.float32)
@@ -92,8 +92,10 @@ def _decode(output, ratio, pad, image_shape, cv2, confidence_threshold, iou_thre
 
     detections = []
     image_height, image_width = image_shape[:2]
-    for class_id in np.unique(class_ids):
-        indices = np.where(class_ids == class_id)[0]
+    groups = [np.arange(len(class_ids))] if class_agnostic else [
+        np.flatnonzero(class_ids == class_id) for class_id in np.unique(class_ids)
+    ]
+    for indices in groups:
         nms_indices = cv2.dnn.NMSBoxes(
             boxes[indices].tolist(), scores[indices].tolist(),
             confidence_threshold, iou_threshold,
@@ -101,13 +103,14 @@ def _decode(output, ratio, pad, image_shape, cv2, confidence_threshold, iou_thre
         if nms_indices is None or len(nms_indices) == 0:
             continue
         for local_index in np.asarray(nms_indices).reshape(-1):
-            x, y, width, height = boxes[indices[int(local_index)]]
+            index = indices[int(local_index)]
+            x, y, width, height = boxes[index]
             x0 = max(0, min(image_width - 1, int(round(x))))
             y0 = max(0, min(image_height - 1, int(round(y))))
             x1 = max(x0 + 1, min(image_width, int(round(x + width))))
             y1 = max(y0 + 1, min(image_height, int(round(y + height))))
             detections.append((
-                MODEL_CLASSES[int(class_id)], float(scores[indices[int(local_index)]]),
+                MODEL_CLASSES[int(class_ids[index])], float(scores[index]),
                 (x0, y0, x1, y1),
             ))
     return sorted(detections, key=lambda item: item[1], reverse=True)
@@ -124,6 +127,7 @@ class AscendDetector:
         frame_source=None,
         confidence_threshold=0.25,
         iou_threshold=0.5,
+        class_agnostic_nms=False,
     ):
         import cv2  # Keep non-board/mock imports independent of board packages.
         import numpy as np
@@ -143,6 +147,7 @@ class AscendDetector:
         self.camera = None
         self.confidence_threshold = float(confidence_threshold)
         self.iou_threshold = float(iou_threshold)
+        self.class_agnostic_nms = class_agnostic_nms
 
     def _read_frame(self):
         if self.frame_source is not None:
@@ -167,16 +172,21 @@ class AscendDetector:
     def detect_frame(self, image):
         return next(iter(self.detect_all(image)), None)
 
-    def detect_all(self, image):
+    def detect_boxes(self, image):
+        """Return category, confidence and original-frame xyxy for each detection."""
         padded, ratio, pad = _letterbox(image, self.cv2)
         tensor = self.np.ascontiguousarray(
             padded[:, :, ::-1].transpose(2, 0, 1), dtype=self.np.float32
         )[None] / 255.0
         outputs = self.session.infer([tensor])
-        detections = _decode(
+        return _decode(
             outputs[0], ratio, pad, image.shape, self.cv2,
             self.confidence_threshold, self.iou_threshold,
+            class_agnostic=self.class_agnostic_nms,
         )
+
+    def detect_all(self, image):
+        detections = self.detect_boxes(image)
         timestamp = int(time.time() * 1000)
         return [
             DetectResult(category, (x0 + x1) / 2.0, (y0 + y1) / 2.0, confidence, timestamp)

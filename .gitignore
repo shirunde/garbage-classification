@@ -13,3 +13,9 @@ records/grasp_*.jpg
 records/placement_*.jpg
 records/bin-observation-*/
 records/offline-demo/
+calibration.taught.json
+records/qst-*.json
+speech_recognition/
+models/
+.env
+.env.*

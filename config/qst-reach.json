@@ -1,0 +1,16 @@
+{
+  "observation": [90, 125, 3, 3, 90, 60],
+  "base_zero_deg": 91.5,
+  "wrist_deg": 269,
+  "profiles": [
+    {"mm": 195, "pick": [56,38,27], "above": [69,46,15], "source": "model estimate, near edge"},
+    {"mm": 212, "pick": [51,41,33], "above": [68,46,22], "source": "estimated"},
+    {"mm": 225, "pick": [46,44,37], "above": [67,48,25], "source": "near-retry-225"},
+    {"mm": 245, "pick": [44,48,40], "above": [52,53,32], "source": "near pair average"},
+    {"mm": 263, "pick": [36,49,53], "above": [48,52,42], "source": "center"},
+    {"mm": 295, "pick": [21,57,70], "above": [29,64,59], "source": "far pair"},
+    {"mm": 311, "pick": [7,73,74], "above": [17,78,61], "source": "estimated"},
+    {"mm": 316, "pick": [5,73,78], "above": [17,78,63], "source": "model estimate, far edge"},
+    {"mm": 322, "pick": [4,74,80], "above": [16,78,66], "source": "model estimate, far edge"}
+  ]
+}

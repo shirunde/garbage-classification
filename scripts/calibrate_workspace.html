@@ -39,6 +39,7 @@
         <label for="photo">相机原图</label>
         <input id="photo" type="file" accept="image/*">
         <canvas id="workspace" width="640" height="480" aria-label="点击照片标记工作区的四个角"></canvas>
+        <p class="hint"><output id="last-pixel">点击原图读取像素坐标。</output></p>
       </section>
       <form id="calibration">
         <p class="hint">点击表格中的点号，再点击照片，可以重新定位该点。</p>
@@ -61,6 +62,7 @@
     const photoInput = document.querySelector("#photo");
     const table = document.querySelector("#points");
     const status = document.querySelector("#status");
+    const lastPixel = document.querySelector("#last-pixel");
     const pixels = Array(4).fill(null);
     const rows = pixels.map((_, index) => {
       const number = index + 1;
@@ -127,6 +129,7 @@
       image = null;
       canvas.classList.remove("ready");
       pixels.fill(null);
+      lastPixel.textContent = "点击原图读取像素坐标。";
       document.querySelector("#calibration").reset();
       active = 0;
       render();
@@ -154,10 +157,12 @@
     });
 
     canvas.addEventListener("click", event => {
-      if (!image || active < 0) return;
+      if (!image) return;
       const bounds = canvas.getBoundingClientRect();
       const u = Math.max(0, Math.min(639, Math.round((event.clientX - bounds.left) * 640 / bounds.width)));
       const v = Math.max(0, Math.min(479, Math.round((event.clientY - bounds.top) * 480 / bounds.height)));
+      lastPixel.textContent = `像素坐标 U, V = ${u}, ${v}`;
+      if (active < 0) return;
       pixels[active] = [u, v];
       active = pixels.indexOf(null);
       render();

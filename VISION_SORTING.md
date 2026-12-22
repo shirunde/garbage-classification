@@ -3,12 +3,34 @@
 ## 任意平面位置抓取试验入口
 
 现有固定点入口仍使用 `bash scripts/run_fixed_sort.sh --execute`。
-任意位置试验使用 `scripts/run_position_sort.sh`，抓取高度固定，投放复用现有四个示教位。
+任意位置试验使用 `scripts/run_position_sort.sh`。新分拣垫使用自己的标定和投放配置。
+
+### 用实测关节角标定当前分拣垫
+
+12 月 4 日的照片可用来复核方块位置。照片中的十字随观察姿态变化，同一份标定应当使用同一观察姿态采集的原图。课程服务直接逆解要求 Z ≥ 0.20 m，本次低位试夹可用示教方式采集关节角，避开这个高度限制。
+
+1. 固定相机观察姿态、底座和分拣垫。复制 `calibration.taught.template.json` 为 `calibration.taught.json`。运行 `bash scripts/run_position_sort.sh --read-pose`，把观察位读出的六个角度填入 `observation_joints_deg`。
+2. 选取已经确认可达的四个外围位置，按周边顺序记录，再取一个内部点。每次将同规格方块放到参考点，从同一观察位取 640×480 原图，在 `scripts/calibrate_workspace.html` 中点击方块检测框的中心，记为 `pixel`。在同一放置位置分别示教张爪接近位和准备闭爪时的抓取位，用 `--read-pose` 读取角度。各取前五个值，填入 `approach_joints_deg` 和 `pickup_joints_deg`。五组保持同一夹持方向。
+3. 先对几个未参与标定的位置核对接近和抓取角度。`--pixel` 可在电脑上单独预检，`--approach-only` 可在主板上以空夹爪核对对点。执行前先回到刚才记录的观察位。
+
+如果板端直播相机已启动，可在观察位用 `curl -fsS http://127.0.0.1:8767/frame.jpg -o point-1.jpg` 保存原图，每个点使用不同文件名。
+
+```bash
+python scripts/run_position_sort.py --taught-calibration calibration.taught.json --pixel 320 240
+bash scripts/run_position_sort.sh --taught-calibration calibration.taught.json --approach-only
+bash scripts/run_position_sort.sh --taught-calibration calibration.taught.json --pick-only
+```
+
+`--pick-only` 会识别单个目标、接近、下探、夹紧、抬起并保持夹紧。第一次应逐步核对外围和中间位置的轨迹间隙，再开始连续试抓。读回关节到位表示动作执行到位，夹持是否成功单独核验。夹住停下后，下一轮试验前先由现场处理方块并恢复空爪观察姿态。
+
+需要试投放时，将 `--pick-only` 换为 `--execute --drop-poses <已核验的新图纸投放配置>`。新分拣垫的投放位逐格核验后再填入，动作途中遇到关节未到位会停止。绿色方块识别为可回收的历史误判仍需复测，单独验证夹取时可先独立看夹持结果。
+
+### 有实测基座坐标时使用 ROS 逆解
 
 1. 固定好底座和分拣垫，从已示教的观察姿态拍摄 640×480 原图。双击 `scripts/calibrate_workspace.html`，在浏览器中上传照片，沿工作区周边依次点选四角。填入各点在 IK 基座坐标系下的实测 X、Y 和统一的实测抓取高度 Z，单位为米。下载 `calibration.measured.json` 到项目根目录。也可手工填写 `calibration.template.json` 的副本。像素标记应与检测框中心对应的观测平面一致。
 2. 启动课程 ROS 2 逆解服务 `/trial_service`。确认服务的坐标轴、末端参考点及高度约定。当前接口拒绝低于 0.20 m 的 Z，实际高度不兼容时先核对服务协议，不能随意抬高抓取高度。
 3. 保持机械臂在观察姿态，先用下面的预检命令核对像素坐标、抓取位与接近位的米制坐标和关节角。接近高度差用现场选定的数值。可加 `--pixel U V` 单独检查手工标记，跳过相机识别。
-4. 先用 `--approach-only` 空夹爪对点，机械臂停在接近位，按 Enter 返回。由中心向左右、近远逐点核对。之后才用 `--execute` 尝试一次完整抓放。程序不会代替现场确认碰撞间隙、实际夹取和落点。
+4. 先用 `--approach-only` 空夹爪对点，机械臂停在接近位，按 Enter 返回。由中心向左右、近远逐点核对。之后用 `--execute --drop-poses <已核验的新图纸投放配置>` 尝试一次完整抓放。现场记录碰撞间隙、实际夹取和落点。
 
 ```bash
 bash scripts/run_position_sort.sh --calibration calibration.measured.json --clearance-m <实测高度差>

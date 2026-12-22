@@ -1,0 +1,10 @@
+{
+  "observation_joints_deg": null,
+  "samples": [
+    {"pixel": null, "pickup_joints_deg": null, "approach_joints_deg": null},
+    {"pixel": null, "pickup_joints_deg": null, "approach_joints_deg": null},
+    {"pixel": null, "pickup_joints_deg": null, "approach_joints_deg": null},
+    {"pixel": null, "pickup_joints_deg": null, "approach_joints_deg": null},
+    {"pixel": null, "pickup_joints_deg": null, "approach_joints_deg": null}
+  ]
+}

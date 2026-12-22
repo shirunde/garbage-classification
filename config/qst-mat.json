@@ -1,0 +1,21 @@
+{
+  "frame_size_px": [640, 480],
+  "black_frame_mm": [160, 160],
+  "cross_xy_mm": [0, 260],
+  "cube_mm": 30,
+  "survey": {
+    "source": "qst-survey.jpg, 2026-12-17. Far corner intersections and cross row ends estimated from visible lines. Left end extrapolated.",
+    "far_left_right_cross_right_left_px": [[39, 55], [517, 67], [557, 262], [-7, 246]],
+    "top_left_right_y_px": [55, 62],
+    "right_upper_lower_x_px": [544, 573]
+  },
+  "phone_reference_only": {
+    "source": "2026-12-17 overhead photo. Approximate bin centers, never used as servo commands.",
+    "bin_centers_mm": {
+      "other": [-160, 177],
+      "kitchen": [-160, 97],
+      "hazardous": [160, 177],
+      "recyclable": [160, 97]
+    }
+  }
+}

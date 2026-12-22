@@ -61,12 +61,13 @@ class BoardArm:
     """
 
     def __init__(self, device=None, pose_set=None, calibration=None, ik_solver=None,
-                 after_lift=None):
+                 after_lift=None, *, fast_feedback=False):
         self.arm = device if device is not None else _load_arm_device()
         self.poses = pose_set or default_poses
         self.calibration = calibration
         self.ik_solver = ik_solver
         self.after_lift = after_lift
+        self._read_interval = .025 if fast_feedback else .08
         self.attempts = 0
 
     def grasp(self, detect):
@@ -165,6 +166,99 @@ class BoardArm:
             time.sleep(.25)
         return False
 
+    def _folded_zero_angle(self, joint):
+        """Inspect the readback register filtered by Arm_Lib on this QST board."""
+        # Arm_Lib requests position at 0x30 + id, then reads a byte-swapped
+        # word. J3/J4 are reversed. Only the narrow interval just beyond
+        # zero can explain a filtered None (int conversion first exceeds 180).
+        try:
+            time.sleep(.08)
+            reg = 0x30 + joint
+            self.arm.bus.write_byte_data(self.arm.addr, reg, 0)
+            time.sleep(.003)
+            word = self.arm.bus.read_word_data(self.arm.addr, reg)
+        except (AttributeError, OSError) as exc:
+            raise CommError(f"{joint} 号舵机原始回读失败") from exc
+        if type(word) is not int or not 0 <= word <= 65535:
+            raise CommError(f"{joint} 号舵机没有有效反馈")
+        raw = (word >> 8) | ((word & 255) << 8)
+        if not 3113 <= raw <= 3130:
+            raise CommError(f"{joint} 号舵机原始值 {raw} 不符合折叠零点，停止")
+        return round((3100 - raw) * 180 / 2200, 2)
+
+    def read_joints(self, count=6, *, qst_start=False):
+        # Back-to-back board reads intermittently lose joint 3 on this arm.
+        readings = []
+        limits = (180, 180, 180, 180, 270, 180)
+        for joint in range(1, count + 1):
+            time.sleep(self._read_interval)
+            angle = self.arm.Arm_serial_servo_read(joint)
+            if angle is None and self._read_interval < .08:
+                # A transient missed reply gets one retry at the original pace.
+                time.sleep(.08)
+                angle = self.arm.Arm_serial_servo_read(joint)
+            if qst_start and joint in (3, 4) and angle is None:
+                angle = self._folded_zero_angle(joint)
+            elif type(angle) not in (int, float) or not 0 <= angle <= limits[joint-1]:
+                raise CommError(f"无法读取有效的舵机角度，{joint} 号反馈 {angle}")
+            readings.append(angle)
+        return tuple(readings)
+
+    def require_pose(self, expected, tolerance=3, *, shoulder_clearance=None):
+        actual = None
+        for _ in range(3):
+            try:
+                actual = self.read_joints(len(expected))
+            except CommError:
+                time.sleep(.25)
+                continue
+            # Only high, loaded transfer segments permit shoulder undershoot.
+            # All other axes, grip feedback and shoulder overshoot stay bounded.
+            if shoulder_clearance is not None:
+                shoulder_ok = actual[1] <= expected[1] + tolerance and shoulder_clearance(actual)
+            else:
+                shoulder_ok = True
+            if shoulder_ok and all(abs(angle - goal) <= tolerance
+                                   for i, (angle, goal) in enumerate(zip(actual, expected))
+                                   if i != 1 or shoulder_clearance is None):
+                return actual
+            time.sleep(.25)
+        raise CommError(f"关节未到位，目标 {tuple(expected)}，实际 {actual}")
+
+    def read_taught_hold(self, pickup):
+        """Validate the pickup pose and distinguish obvious open/empty states."""
+        actual = self.read_joints()
+        if any(abs(a - round(b)) > 3 for a, b in zip(actual, pickup)):
+            raise CommError(f"夹紧后抓取姿态偏移，停止回抬：{actual}")
+        if not self.poses.GRIPPER_OPEN + 3 < actual[5] < self.poses.GRIPPER_CLOSE - 2:
+            raise CommError(f"夹爪未闭合或接近空夹，停止回抬：{actual}")
+        return actual
+
+    def check_taught_lift(self, expected, before, *, final=False, report=None):
+        """Only correct a small isolated shoulder lag, never raise the target."""
+        actual = self.read_joints()
+        if report:
+            report(f"回抬目标 {expected}，六轴回读 {actual}")
+        lag = expected[1] - actual[1]
+        others_ok = all(abs(actual[i] - expected[i]) <= 3 for i in (0, 2, 3, 4))
+        if abs(actual[5] - before[5]) > 3:
+            raise CommError("回抬中夹爪角度变化过大，停止搬运")
+        if (3 < lag <= 5 and others_ok and actual[1] >= before[1]
+                and expected[1] > before[1]):
+            if report:
+                report("仅肩关节小幅滞后，单独重发一次原目标")
+            self._servo_write(2, expected[1], 1200, retries=1)
+            time.sleep(1.6)
+        self.require_pose((*expected, before[5]))
+        if final:
+            end = self.read_joints()
+            if report:
+                report(f"回抬结束六轴回读 {end}")
+            if end[1] - before[1] < 3 or any(
+                abs(a - b) > 3 for a, b in zip(end, (*expected, before[5]))
+            ):
+                raise CommError("未确认有效回抬，停止搬运")
+
     def wave(self):
         """分拣成功后的短互动：底座左右摆一下再回中。"""
         try:
@@ -208,6 +302,18 @@ class BoardArm:
         time.sleep(0.05)
         self._servo_write(4, 90, 1500)
         time.sleep(0.05)
+
+    def _move_synced(self, joints, gripper, move_ms, *, settle_s=.5):
+        limits = (180, 180, 180, 180, 270, 180)
+        angles = (*joints, gripper)
+        if len(angles) != len(limits) or not all(0 <= value <= limit for value, limit in zip(angles, limits)):
+            raise CommError(f"拒绝下发越界关节姿态: {angles}")
+        output = StringIO()
+        with redirect_stdout(output):
+            result = self.arm.Arm_serial_servo_write6_array([round(angle) for angle in angles], move_ms)
+        if result is False or "error" in output.getvalue().lower():
+            raise CommError(f"舵机同步写入失败: {output.getvalue().strip()}")
+        time.sleep(move_ms / 1000 + settle_s)
 
     def _servo_write(self, servo_id, angle, use_time, retries=3):
         last = None
