@@ -56,6 +56,9 @@ def make_handler(store, data_source=None, camera_url=None, placement_verifier=No
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             path = urlparse(self.path).path
+            if path == "/api/voice" and hasattr(self.server, "voice"):
+                self._send_json(self.server.voice.request())
+                return
             if path == "/api/events":
                 self._send_json(store.snapshot())
             elif path in ("/api/fixed-sort", "/api/qst-sort") and sort_job is not None:
@@ -83,6 +86,27 @@ def make_handler(store, data_source=None, camera_url=None, placement_verifier=No
             path = urlparse(self.path).path
             if path in ("/api/fixed-sort", "/api/qst-sort") and sort_job is not None:
                 self._start_sort(qst=path == "/api/qst-sort")
+                return
+            if path == "/api/voice" and hasattr(self.server, "voice"):
+                host = self.headers.get("Host")
+                if (host not in (f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}")
+                        or self.headers.get("Origin") != f"http://{host}"):
+                    self._send_json({"error": "仅限本机"}, 403)
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if self.headers.get_content_type() != "application/json" or not 1 <= length <= 64:
+                        raise ValueError
+                    self.connection.settimeout(3)
+                    action = json.loads(self.rfile.read(length))
+                    if action not in ("pause", "resume"):
+                        raise ValueError
+                except (ValueError, OSError):
+                    self._send_json({"error": "仅支持暂停或恢复监听"}, 400)
+                    return
+                finally:
+                    self.connection.settimeout(None)
+                self._send_json(self.server.voice.request(action))
                 return
             if path == "/api/placement/verify":
                 self._verify_placement()
@@ -312,11 +336,11 @@ def render_page(path, store, data_source=None, camera_enabled=False, sort_enable
     sort_panel = ""
     if path == "/" and sort_enabled:
         sort_panel = panel("机械臂分拣",
-                           '<p id="fixed-sort-status" role="status">正在读取分拣状态</p>',
+                           '<p id="fixed-sort-status" role="status">正在读取分拣状态</p><p id="voice-status" role="status" hidden></p>',
                            subtitle="任意位置请在黑框内放一个方块，纯色面朝上。固定点请放在中央。清空目标格和活动范围后再启动。",
                            action='<div class="sort-actions">'
                                   '<button id="qst-sort-start" class="button" type="button" disabled>一键任意位置分拣</button>'
-                                  '<button id="fixed-sort-start" class="button" type="button" disabled>开始固定点分拣</button></div>')
+                                  '<button id="fixed-sort-start" class="button" type="button" disabled>开始固定点分拣</button><button id="voice-sort" class="button" type="button" hidden>主板语音分拣</button></div>')
     if path == "/" and camera_enabled:
         live_panel = panel("相机实时画面",
                            '<div class="camera-view"><img id="camera-frame" alt="机械臂相机画面" hidden></div>',

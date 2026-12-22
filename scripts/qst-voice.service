@@ -1,0 +1,10 @@
+[Unit]
+Description=QST onboard voice sorting
+After=sound.target
+
+[Service]
+Type=simple
+Environment=HOME=/root
+WorkingDirectory=/root/garbage-classification/speech_recognition
+ExecStart=/bin/bash -c 'source /usr/local/Ascend/ascend-toolkit/set_env.sh && exec /root/miniconda3/envs/ros-arm-env/bin/python -u qst_voice.py --listen'
+Restart=no

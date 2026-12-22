@@ -305,7 +305,50 @@
   render(data);
   const sortButtons = [$('qst-sort-start'), $('fixed-sort-start')];
   if (sortButtons.every(Boolean)) {
-    const disableSort = disabled => sortButtons.forEach(button => { button.disabled = disabled; });
+    const voice = $("voice-sort");
+    const hint = $("voice-status");
+    let voiceBusy = false, manualBusy = true, voiceTimer, voicePending = false;
+    const disableSort = disabled => {
+      manualBusy = disabled;
+      sortButtons.forEach(button => { button.disabled = disabled || voiceBusy; });
+    };
+    async function checkVoice(action) {
+      if (voicePending) {
+        if (action) {
+          voice.disabled = true;
+          setTimeout(() => checkVoice(action), 150);
+        }
+        return;
+      }
+      voicePending = true;
+      clearTimeout(voiceTimer);
+      if (action) voice.disabled = true;
+      try {
+        const response = await fetch("/api/voice", {
+          cache:"no-store", signal: AbortSignal.timeout(7500),
+          ...(action ? {method:"POST", headers:{"Content-Type":"application/json"},
+                       body: JSON.stringify(action)} : {})
+        });
+        if (!response.ok) return;
+        const state = await response.json();
+        voice.hidden = hint.hidden = false;
+        voiceBusy = ["sorting","busy","cooldown"].includes(state.mode);
+        disableSort(manualBusy);
+        const paused = ["paused","off"].includes(state.mode);
+        voice.dataset.action = paused ? "resume" : "pause";
+        voice.textContent = paused ? "恢复主板监听" : "暂停主板监听";
+        voice.disabled = state.mode === "unknown";
+        hint.textContent = state.message;
+        voice.title = "只控制新口令，正在执行的分拣不会中断";
+      } catch (_) {
+        hint.textContent = "监听状态未知，关闭看板不会停止主板监听";
+      } finally {
+        voicePending = false;
+        voiceTimer = setTimeout(() => checkVoice(), action ? 500 : 2500);
+      }
+    }
+    voice.addEventListener("click", () => checkVoice(voice.dataset.action));
+    checkVoice();
     const sortStatus = $('fixed-sort-status');
     let sendingSort = false;
     let sortTimer;

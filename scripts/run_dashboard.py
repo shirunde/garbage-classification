@@ -63,6 +63,9 @@ def main() -> None:
     load_history(log_path, store)
     server = serve(args.host, args.port, store=store, data_source="board", camera_url=args.camera_url,
                    placement_verifier=verifier, sort_job=sort_job)
+    if sort_job is not None:
+        from dashboard.voice import Voice
+        server.voice = Voice()
     display_host = args.host if args.host not in ("0.0.0.0", "::") else "<板卡IP>"
     print(f"看板已启动，浏览器访问: http://{display_host}:{args.port}")
     print(f"历史日志: {log_path}")
